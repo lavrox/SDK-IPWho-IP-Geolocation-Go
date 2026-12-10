@@ -19,18 +19,55 @@ Open a free [Lavrox](https://lavrox.com) account to get an API key for [IPWho](h
 ## Installation
 
 ```bash
-go get github.com/lavrox/SDK-IPWho-IP-Geolocation-Go
+go get github.com/lavrox/SDK-IPWho-IP-Geolocation-Go/v2@v2.0.0
 ```
 
 Go 1.21+. Stdlib only.
 
+## Migrating from v1
+
+1. Add the v2 dependency with the installation command above and change your imports
+   to `github.com/lavrox/SDK-IPWho-IP-Geolocation-Go/v2`. The package name is
+   still `ipwho`, and the lookup method signatures are unchanged.
+2. Update custom gateways to accept or forward `Authorization: Bearer <key>`
+   before upgrading. v1 put the key in the `apiKey` query parameter. v2 sends
+   the key in the header.
+3. Run `go mod tidy` once your imports are migrated. You can import both majors
+   during a staged migration by using aliases such as `ipwhov1` and `ipwhov2`.
+   Their named Go types are distinct.
+
 ## Quick Start
 
 ```go
-client, err := ipwho.NewClient(os.Getenv("IPWHO_API_KEY"))
-resp, err := client.Lookup("8.8.8.8", nil)              // GET /ip/{ip}
-me, err := client.Me(nil)                               // GET /me
-bulk, err := client.Bulk([]string{"8.8.8.8", "1.1.1.1"}, nil) // []IpGeoResponse
+package main
+
+import (
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/lavrox/SDK-IPWho-IP-Geolocation-Go/v2"
+)
+
+func main() {
+	client, err := ipwho.NewClient(os.Getenv("IPWHO_API_KEY"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	resp, err := client.Lookup("8.8.8.8", nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	me, err := client.Me(nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	bulk, err := client.Bulk([]string{"8.8.8.8", "1.1.1.1"}, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(resp.Data.IP, me.Data.IP, len(bulk))
+}
 ```
 
 Successful JSON:
@@ -66,44 +103,37 @@ if err != nil {
 data := resp.Data
 fmt.Println(data.IP) // 8.8.8.8
 
-geo := data.GeoLocation
-fmt.Println(*geo.Country, *geo.CountryCode) // United States, US
-fmt.Println(*geo.Continent, *geo.ContinentCode)
-if geo.DialCode != nil {
-	fmt.Println(*geo.DialCode) // +1
+if geo := data.GeoLocation; geo != nil && geo.Country != nil {
+	fmt.Println(*geo.Country) // United States
 }
-if geo.IsInEu != nil {
-	fmt.Println(*geo.IsInEu)
+if tz := data.Timezone; tz != nil && tz.TimeZone != nil {
+	fmt.Println(*tz.TimeZone) // America/Chicago
 }
-fmt.Println(geo.Latitude, geo.Longitude, geo.AccuracyRadius)
-
-tz := data.Timezone
-fmt.Println(*tz.TimeZone) // America/Chicago
-fmt.Println(tz.Abbr, tz.Offset, tz.IsDst, tz.Utc, tz.CurrentTime)
-
-fmt.Println(*data.Flag.FlagIcon)    // 🇺🇸
-fmt.Println(*data.Flag.FlagUnicode) // U+1F1FA U+1F1F8
-
-fmt.Println(*data.Currency.Code, *data.Currency.NamePlural) // USD, US dollars
-
-conn := data.Connection
-fmt.Println(*conn.AsnNumber) // 15169
-fmt.Println(*conn.AsnOrg)    // Google LLC
-fmt.Println(conn.Isp, conn.Org, conn.Domain, conn.ConnectionType)
-
-fmt.Println(data.Security.IsVpn, data.Security.IsTor, data.Security.IsThreat)
-
-if data.UserAgent != nil && data.UserAgent.Browser != nil {
-	fmt.Println(*data.UserAgent.Browser.Name)
+if currency := data.Currency; currency != nil && currency.Code != nil {
+	fmt.Println(*currency.Code) // USD
+}
+if conn := data.Connection; conn != nil && conn.AsnNumber != nil {
+	fmt.Println(*conn.AsnNumber) // 15169
 }
 
 me, err := client.Me(nil)
+if err != nil {
+	log.Fatal(err)
+}
 fmt.Println(me.Data.IP)
 
 bulk, err := client.Bulk([]string{"8.8.8.8", "1.1.1.1"}, nil)
+if err != nil {
+	log.Fatal(err)
+}
 for _, row := range bulk {
 	if !row.Success {
-		fmt.Println(row.Data.IP, *row.Message)
+		if row.Message != nil {
+			fmt.Println(*row.Message)
+		}
+		continue
+	}
+	if row.Data == nil {
 		continue
 	}
 	if geo := row.Data.GeoLocation; geo != nil && geo.Country != nil {
@@ -112,7 +142,12 @@ for _, row := range bulk {
 }
 ```
 
-`LookupOptions`: `Format` (`json`/`xml`/`csv`), `Fields` (comma-separated filter). Pass `nil` for defaults. Bulk is JSON only and returns `[]IpGeoResponse` in request order. Check each row's `Success`. A failed row has a `Message`, and its `Data` holds only the `IP`.
+Pass `nil` for default `LookupOptions`. `Fields` is a comma-separated filter.
+For successful single-IP CSV and XML responses, `Data.IP` holds the raw
+response text. A JSON failure envelope is returned as an SDK error.
+Bulk uses JSON and returns `[]IpGeoResponse` in response order, including any
+duplicates. Check `Success` on each row. A failed row can include an IP and a
+message. Machine-readable error codes have no dedicated field in this API.
 
 ## API Reference
 
@@ -128,7 +163,9 @@ for _, row := range bulk {
 
 ### Errors
 
-`*IpWhoError` with `StatusCode` and `Message`.
+`*IpWhoError` provides `StatusCode` and `Message`. HTTP 404 and 429 return
+`*NotFoundError` and `*RateLimitError`, respectively. To set a client-wide
+timeout, pass an `http.Client` configured with `Timeout` to `WithHTTPClient`.
 
 ## Type Definitions
 
@@ -168,7 +205,7 @@ JSON tags match the live wire (`postal_Code`, `flag_Icon`, `isVpn`, `asn_number`
 ## Troubleshooting
 
 - Empty key: `ipwho: apiKey is required`. Key: [https://www.ipwho.org](https://www.ipwho.org).
-- HTTP 403: SDK sends `ipwho-go-sdk/1.0.0`.
+- The SDK sends `ipwho-go-sdk/2.0.0` as its HTTP User-Agent.
 - Nil pointers: city and user-agent are often unset on anycast IPs.
 
 ## Testing
@@ -186,6 +223,19 @@ IPWHO_API_KEY=your_key go run ./cmd/check
 The live check lives in `cmd/check/test_ipwho.go` (it cannot sit next to `ipwho.go` at the repo root — that would mix `package main` and `package ipwho` in one directory).
 
 ## Changelog
+
+### v2.0.0
+
+- Adopt the `github.com/lavrox/SDK-IPWho-IP-Geolocation-Go/v2` module path.
+- Decode flat and legacy nested bulk rows, including partial failures and nullable fields.
+- Send the API key as `Authorization: Bearer` and redact it from SDK diagnostics.
+- Preserve custom base URL path prefixes and routing queries.
+- Report malformed response payloads and retain API failure messages or code-only HTTP errors.
+- Return a typed error for JSON failure envelopes when CSV or XML was requested.
+
+### v1.0.1
+
+- Moved the module to `github.com/lavrox/SDK-IPWho-IP-Geolocation-Go`.
 
 ### v1.0.0
 
