@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/lavrox/SDK-IPWho-IP-Geolocation-Go"
+	"github.com/lavrox/SDK-IPWho-IP-Geolocation-Go/v2"
 )
 
 var pass, fail int
